@@ -1,8 +1,7 @@
 name: Preise in der Cloud aktualisieren
+# Nur von Hand: EURESA sperrt automatische Abrufe seit November 2026 mit einer Browserprüfung.
+# Früherer Wochenplan zum Zurückholen: schedule mit cron '0 9 * * 1' und timezone Europe/Berlin.
 on:
-  schedule:
-    - cron: '0 9 * * 1'
-      timezone: Europe/Berlin
   workflow_dispatch:
     inputs:
       nur_pruefen:
