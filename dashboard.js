@@ -76,11 +76,26 @@
   }
   function priceAvailability(trip){
     if(trip.offers.some(o=>!o.stale&&!o.soldOut&&!o.onRequest))return '';
-    if(trip.sources?.some(s=>s.updateStatus==='ok'&&s.availability==='unavailable'))return 'Bei EURESA derzeit nicht buchbar';
+    if(trip.sources?.some(s=>s.updateStatus==='ok'&&s.availability==='unavailable'))return 'Beim letzten Abruf nicht buchbar';
     const current=trip.offers.filter(o=>!o.stale);
     if(current.length&&current.every(o=>o.soldOut))return 'Veröffentlichte Kabinen ausgebucht';
     if(current.some(o=>o.onRequest))return 'Kabinen nur auf Anfrage';
     return 'Kein aktueller Preis';
+  }
+  // Stichtag ist der Kalendertag in Deutschland. Eine Reise gilt ab dem Tag nach ihrem Start als begonnen.
+  const dayInGermany=now=>new Date(now).toLocaleDateString('sv-SE',{timeZone:'Europe/Berlin'});
+  const hasStarted=(trip,today)=>!!today&&trip.start<today;
+  const upcomingTrips=(trips,today)=>trips.filter(t=>!hasStarted(t,today));
+  // Maßgeblich sind die Abrufzeiten der angezeigten Preise, nicht der letzte Aktualisierungsversuch.
+  function priceAge(trips,now){
+    let oldest=Infinity;
+    for(const t of trips)for(const o of t.offers)if(!o.stale){const at=Date.parse(t.sources[o.source].checkedAt);if(at<oldest)oldest=at;}
+    if(!Number.isFinite(oldest))return null;
+    const days=Math.max(0,Math.round((Date.parse(dayInGermany(now))-Date.parse(dayInGermany(oldest)))/86400000));
+    return {checkedAt:new Date(oldest).toISOString(),day:dayInGermany(oldest),days,old:days>9};
+  }
+  function providerUrl(trip){
+    return trip.bookingUrl||trip.sources?.find(s=>s.updateStatus==='ok'&&new URL(s.url).hostname==='euresa-reisen.de')?.url||'';
   }
   function historyStats(series){
     const points=(series?.points||[]).filter(p=>p[2]==='available'&&Number.isFinite(p[1])&&p[1]>0);
@@ -168,7 +183,7 @@
     });
   }
   if (typeof document === 'undefined') {
-    if (typeof module !== 'undefined') module.exports = {isIncomingTrip,incomingOrigin,incomingOrigins,priceAvailability,currentHistoryOffer,historyStats,operatorOf,harborKey,portMatches,searchMatches,buildCombinations:CombinationCore.buildCombinations,combinationPriceRows,shipsOf,priceNights,csvRowsForTrip,offerSources,scopeMatches,groupOf,cabinMatches,eligibleOffers,bestOffer,filterTrips,sortTrips,displayPrice,csvEncode,defaults};
+    if (typeof module !== 'undefined') module.exports = {dayInGermany,hasStarted,upcomingTrips,priceAge,providerUrl,isIncomingTrip,incomingOrigin,incomingOrigins,priceAvailability,currentHistoryOffer,historyStats,operatorOf,harborKey,portMatches,searchMatches,buildCombinations:CombinationCore.buildCombinations,combinationPriceRows,shipsOf,priceNights,csvRowsForTrip,offerSources,scopeMatches,groupOf,cabinMatches,eligibleOffers,bestOffer,filterTrips,sortTrips,displayPrice,csvEncode,defaults};
     return;
   }
   const AIDA = window.AIDA2027, MEIN = window.MEINSCHIFF2027;
@@ -178,7 +193,11 @@
     return;
   }
   const initialScope = ({'#alle':'all','#mein-schiff':'all','#transatlantik':'atlantic','#rueckreisen':'incoming','#hamburg':'hamburg','#kiel':'kiel','#rundreisen':'roundtrip','#rundreisen-alle':'roundtrip','#kombinationen':'roundtrip'})[window.location.hash] || 'all';
-  const trips = [...DATA.trips,...CombinationCore.buildCombinations(DATA)], state = {...defaults,scope:initialScope,operator:window.location.hash==='#mein-schiff'?'Mein Schiff':'',roundtripType:window.location.hash==='#kombinationen'?'combined':window.location.hash==='#rundreisen-alle'?'all':'featured',flights:['incoming','atlantic'].includes(initialScope)}, pageSize = 20;
+  const TODAY=dayInGermany(Date.now());
+  const catalogue=[...DATA.trips,...CombinationCore.buildCombinations(DATA)],startedCount=DATA.trips.filter(t=>hasStarted(t,TODAY)).length;
+  // Begonnene Reisen zählen und erscheinen nur auf ausdrücklichen Wunsch.
+  let trips=upcomingTrips(catalogue,TODAY);
+  const state = {...defaults,scope:initialScope,operator:window.location.hash==='#mein-schiff'?'Mein Schiff':'',roundtripType:window.location.hash==='#kombinationen'?'combined':window.location.hash==='#rundreisen-alle'?'all':'featured',flights:['incoming','atlantic'].includes(initialScope)}, pageSize = 20;
   const $ = id => document.getElementById(id);
   const escape = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const money = value => new Intl.NumberFormat('de-DE',{style:'currency',currency:'EUR',maximumFractionDigits:state.display === 'night' ? 2 : 0}).format(value);
@@ -189,12 +208,18 @@
   const cabinOptions = [['@any','Günstigste Kabinenart'],['Innenkabine','Innenkabine'],['Meerblickkabine','Meerblick / Außenkabine'],['@balcony','Balkon / Veranda – alle'],['Balkonkabine','Balkonkabine'],['Verandakabine','Verandakabine'],['Verandakabine Komfort','Veranda Komfort'],['Verandakabine Deluxe','Veranda Deluxe'],['Panorama-Balkonkabine','Panorama-Balkonkabine'],['Junior-Suite','Junior-Suite'],['Suite','Suite – eindeutig bestimmt'],['@suitegroup','Suite – Anbietergruppe*']];
   $('cabin').innerHTML = cabinOptions.map(([v,l])=>`<option value="${escape(v)}">${escape(l)}</option>`).join('');
   $('cabin').value = state.cabin;
-  $('price-date').textContent = 'Preisabruf AIDA: '+stamp(AIDA.lastUpdate?.attemptedAt||AIDA.generatedAt)+' · Mein Schiff: '+stamp(MEIN.lastUpdate?.attemptedAt||MEIN.generatedAt)+' Uhr';
-  const oldestRefresh=Math.min(...[AIDA,MEIN].map(data=>Date.parse(data.lastUpdate?.attemptedAt||data.generatedAt)));
-  if(Date.now()-oldestRefresh>9*86400000){
+  const age=priceAge([...DATA.trips,...(DATA.supportingTrips||[])],Date.now());
+  const ageText=age?age.days===0?'heute':age.days===1?'gestern':'vor '+age.days+' Tagen':'';
+  const priceDay=age?date(age.day):'';
+  const priceStand=age?'Preisstand '+priceDay+(age.old?' ('+ageText+')':''):'Preisstand unbekannt';
+  const ops=[AIDA,MEIN].map(data=>priceAge(data.trips,Date.now())?.day||'');
+  $('price-date').textContent=ops[0]===ops[1]?'AIDA & Mein Schiff: '+(ops[0]?date(ops[0])+' · '+ageText:'kein Preisabruf bestätigt'):
+    'AIDA: '+(ops[0]?date(ops[0]):'offen')+' · Mein Schiff: '+(ops[1]?date(ops[1]):'offen');
+  document.body.classList.toggle('prices-old',!!age?.old);
+  if(age?.old){
     const notice=document.createElement('p');
     notice.className='price-age-notice';
-    notice.textContent='Das wöchentliche Preisupdate ist überfällig. Die Beträge und die angezeigte Verfügbarkeit stammen aus den oben genannten Abrufen. Aktuelle Preise und Routen stehen beim Anbieter.';
+    notice.innerHTML=`<strong>Die Preise sind ${age.days} Tage alt (Stand ${priceDay}).</strong> Seitdem kam kein vollständiger neuer Abruf zustande. Beträge und Verfügbarkeit können sich geändert haben und taugen nur zum groben Vergleich. Vor einer Entscheidung den aktuellen Preis beim Anbieter ansehen.`;
     document.querySelector('.intro').after(notice);
   }
   const updates=[['AIDA',AIDA.lastUpdate],['Mein Schiff',MEIN.lastUpdate]].filter(([,r])=>r);
@@ -204,16 +229,21 @@
     const checked=coverage.length===2?coverage.reduce((sum,r)=>sum+r.sourcesOk,0):updates.reduce((sum,[,r])=>sum+r.ok,0);
     const issues=coverage.length===2?coverage.reduce((sum,r)=>sum+r.sourcesError+r.sourcesManual,0):updates.reduce((sum,[,r])=>sum+r.errors+r.manual+(r.skipped||0),0);
     const covered=coverage.reduce((sum,r)=>sum+r.confirmed,0),total=coverage.reduce((sum,r)=>sum+r.trips,0),prices=coverage.reduce((sum,r)=>sum+r.withPrices,0),unavailable=coverage.reduce((sum,r)=>sum+r.unavailable,0);
-    notice.innerHTML=`<summary><strong>${coverage.length===2?covered+' von '+total+' Reisen automatisch geprüft':checked+' Quellen aktualisiert'}</strong><span>${issues?issues+' Quellenhinweise':'Alle Abfragen bestätigt'} <span aria-hidden="true">⌄</span></span></summary>${coverage.length===2?`<p>${prices} Reisen mit aktuellen buchbaren Kabinenpreisen · ${unavailable} beim geprüften Anbieter derzeit nicht buchbar oder ausgebucht. Die übrigen Reisen benötigen eine manuelle Preisprüfung.</p>`:''}<p>${escape(updates.map(([name,r])=>`${name}: ${r.partial?'letzter Nachabruf der offenen Quellen, ':''}${r.ok} Quellen geprüft${r.errors?', '+r.errors+' Abruffehler':''}${r.manual?', '+r.manual+' manuell zu prüfen':''}${r.skipped?', '+r.skipped+' nicht abgefragt':''}`).join(' · '))}. Unbestätigte alte Preise stehen nur in den Details und im Verlauf. Wöchentlich montags automatisch in der Cloud.</p>`;
+    notice.innerHTML=`<summary><strong>${coverage.length===2?covered+' von '+total+' Reisen beim letzten Abruf geprüft':checked+' Quellen aktualisiert'}</strong><span>${issues?issues+' Quellenhinweise':'Alle Abfragen bestätigt'} <span aria-hidden="true">⌄</span></span></summary>${coverage.length===2?`<p>Am ${priceDay}: ${prices} Reisen mit buchbaren Kabinenpreisen · ${unavailable} beim geprüften Anbieter nicht buchbar oder ausgebucht. Die übrigen Reisen benötigen eine manuelle Preisprüfung.</p>`:''}<p>${escape(updates.map(([name,r])=>`${name}: ${r.partial?'letzter Nachabruf der offenen Quellen, ':''}${r.ok} Quellen geprüft${r.errors?', '+r.errors+' Abruffehler':''}${r.manual?', '+r.manual+' manuell zu prüfen':''}${r.skipped?', '+r.skipped+' nicht abgefragt':''}`).join(' · '))}. Unbestätigte ältere Preise stehen nur in den Details und im Verlauf. Die Beträge ändern sich erst nach einem erfolgreichen neuen Abruf.</p>`;
     (document.querySelector('.price-age-notice')||document.querySelector('.intro')).after(notice);
+  }
+  if(startedCount){
+    $('started-label').textContent='Bereits begonnene Reisen anzeigen ('+startedCount+')';
+    $('started-help').textContent='Ohne Haken bleiben Reisen ausgeblendet, deren Startdatum vorbei ist.';
+    $('started-choice').hidden=false;
   }
   let filtered = [],currentView=window.location.hash==='#kalender'?'calendar':'list';
   const calendar=CalendarCore.create({root:$('calendar-panel'),year:2027,operatorOf,harborKey,harborLabel,bestOffer,displayPrice,priceNights,money,date,escape,tariffName,
     cabinLabel:selection=>cabinOptions.find(([value])=>value===selection)?.[1]||selection,
-    openTrip:showDetail,onMonthChange:month=>{state.month=month;state.page=1;render();},onReset:reset});
+    today:TODAY,priceStand,openTrip:showDetail,onMonthChange:month=>{state.month=month;state.page=1;render();},onReset:reset});
   const scopeNames = {all:'Alle erfassten Reisen 2027',hamburg:'Ab Hamburg',kiel:'Ab Kiel',incoming:'Ausland → Hamburg / Kiel',atlantic:'Transatlantik',roundtrip:'Rundreisen ab/bis Hamburg'};
   const scopeDescriptions = {
-    all:DATA.trips.length+' erfasste Reisen von AIDA & Mein Schiff. Abreise 2027; das Ende kann in 2028 liegen.',
+    all:'Erfasste Reisen von AIDA & Mein Schiff. Abreise 2027; das Ende kann in 2028 liegen.',
     roundtrip:'Hamburg ist Start und Ziel. Alle erfassten Rundreisen, große Fernrundreisen oder fünf berechnete AIDA-Kombinationen wählen. Das Reiseende kann 2028 liegen.',
     hamburg:'Alle erfassten Reisen mit Einschiffung in Hamburg im Kalenderjahr 2027.',
     kiel:'Reisen von AIDA & Mein Schiff mit Start in Kiel im Jahr 2027. Für Rundreisen auch Kiel als Zielhafen wählen.',
@@ -337,14 +367,15 @@
     $('result-label').textContent=filtered.length===1?'passende Reise':'passende Reisen';
     const shipCount=new Set(filtered.flatMap(shipsOf)).size;
     $('coverage').textContent = `${shipCount} ${shipCount===1?'Schiff':'Schiffe'} · ${priced.length} mit Preis für ${cabinLabel}${min === null ? '' : ' · ab '+money(min)}`;
-    $('basis-label').textContent = `Preise ${state.display==='cabin'?'für 2 Erwachsene':state.display==='night'?'pro Person und Bordnacht':'pro Person'} · ${$('tariff').selectedOptions[0].textContent}${state.flights?' · Flugpakete gekennzeichnet':' · ohne Flug'}`;
+    $('basis-label').textContent = `Preise ${state.display==='cabin'?'für 2 Erwachsene':state.display==='night'?'pro Person und Bordnacht':'pro Person'} · ${$('tariff').selectedOptions[0].textContent}${state.flights?' · Flugpakete gekennzeichnet':' · ohne Flug'} · ${priceStand}`;
     $('journeys-body').innerHTML = filtered.slice(offset,offset+pageSize).map(t=>{
       const selected=bestOffer(t,state);
       const preview=selected?`<button type="button" class="mobile-price" data-detail="${escape(t.id)}" aria-label="Alle Preise, ab ${escape(money(displayPrice(selected.price,priceNights(t),state.display)))}"><span>${escape(cabinLabel)} ab</span><strong>${money(displayPrice(selected.price,priceNights(t),state.display))}</strong><small>${state.display==='cabin'?'für 2 Erwachsene':state.display==='night'?'pro Person / Bordnacht':'pro Person'} · ${escape(tariffName(selected.tariff))}${selected.calculated?' <b>Σ Kreuzfahrten</b>':''}${selected.flight?' <b>inkl. Flug</b>':''}</small></button>`:'<div class="mobile-price missing"><span>Für diese Kabinenwahl kein Preis erfasst</span></div>';
-      const badges = [`<span class="badge operator ${operatorOf(t)==='Mein Schiff'?'mein-schiff':''}">${escape(operatorOf(t))}</span>`,t.atlantic?`<span class="badge atlantic">${({oneway:'Atlantiküberquerung',roundtrip:'Hin- & Rücküberquerung',world:'Weltreise'})[t.atlantic]}</span>`:'',t.charter?'<span class="badge">Charter</span>':'',t.isCombination?'<span class="badge calculated">Berechnete Kombination</span>':t.combo?'<span class="badge">Kombireise</span>':'',t.scope === 'incoming'?'<span class="badge">Transitreise</span>':'',!t.isCombination&&priceAvailability(t)?`<span class="badge warn">${escape(priceAvailability(t))}</span>`:'',!state.flights&&t.offers.some(o=>o.flight&&!o.stale&&!o.soldOut)&&!t.offers.some(o=>!o.flight&&!o.stale&&!o.soldOut)?'<button type="button" class="badge flight-reveal" data-show-flights="true">Flugpreise anzeigen +</button>':''].join('');
+      const badges = [hasStarted(t,TODAY)?'<span class="badge warn">Bereits begonnen</span>':'',`<span class="badge operator ${operatorOf(t)==='Mein Schiff'?'mein-schiff':''}">${escape(operatorOf(t))}</span>`,t.atlantic?`<span class="badge atlantic">${({oneway:'Atlantiküberquerung',roundtrip:'Hin- & Rücküberquerung',world:'Weltreise'})[t.atlantic]}</span>`:'',t.charter?'<span class="badge">Charter</span>':'',t.isCombination?'<span class="badge calculated">Berechnete Kombination</span>':t.combo?'<span class="badge">Kombireise</span>':'',t.scope === 'incoming'?'<span class="badge">Transitreise</span>':'',!t.isCombination&&priceAvailability(t)?`<span class="badge warn">${escape(priceAvailability(t))}</span>`:'',!state.flights&&t.offers.some(o=>o.flight&&!o.stale&&!o.soldOut)&&!t.offers.some(o=>!o.flight&&!o.stale&&!o.soldOut)?'<button type="button" class="badge flight-reveal" data-show-flights="true">Flugpreise anzeigen +</button>':''].join('');
       return `<tr><td class="date-cell" data-label="Reisezeitraum"><span class="date-start">${date(t.start)}</span><span class="date-end">bis ${date(t.end)}</span></td><td class="route-cell"><span class="ship-label">${escape(t.ship)}</span><span class="route-name">${escape(t.route)}</span><span class="end-port">${escape(isIncomingTrip(t)?incomingOrigin(t).label+(incomingOrigin(t).country?', '+incomingOrigin(t).country:'')+' → '+harborLabel(t.endPort):t.startPort === t.endPort?'ab/bis '+t.startPort:t.startPort+' → '+t.endPort)}</span>${badges}${t.isCombination?`<span class="journey-breakdown">${t.cruiseNights} Nächte an Bord${t.stayNights?' + '+t.stayNights+' Nächte Aufenthalt':' · direkter Anschluss'}${t.shipNames.length>1?' · Schiffwechsel':''}</span>`:''}${preview}</td><td class="nights-cell" data-label="Reisedauer"><span class="duration-nights"><span class="night-count">${t.nights}</span> Nächte</span><small class="duration-days">${t.nights+1} Kalendertage</small>${t.isCombination?`<small class="duration-breakdown">${t.cruiseNights} Bord${t.stayNights?" + "+t.stayNights+" Aufenthalt":""}</small>`:""}</td>${GROUPS.map(([g,l])=>priceCell(t,g,l)).join('')}<td class="detail-cell"><button type="button" class="detail-button" data-detail="${escape(t.id)}">${t.isCombination?"Plan & Teilpreise →":"Kabinen & Preise →"}</button>${t.isCombination||t.priceHistory?.length?`<button type="button" class="history-detail-button" data-history-detail="${escape(t.id)}">${t.isCombination?'Preisverläufe der Teilreisen':'Preisverlauf ansehen'} ↗</button>`:'<span class="history-not-yet">Noch kein Preisverlauf</span>'}</td></tr>`;
     }).join('');
     $('empty-state').hidden = !!filtered.length;
+    $('empty-hint').textContent=startedCount&&!$('show-started').checked?'Entferne einen Filter oder blende bereits begonnene Reisen ein.':'Entferne einen Filter oder starte im gewählten Reisebereich neu.';
     document.querySelector('.table-wrap').hidden = !filtered.length;
     $('page-label').textContent = filtered.length ? `${offset+1}–${Math.min(offset+pageSize,filtered.length)} von ${filtered.length} · Seite ${state.page} / ${pages}` : '0 Ergebnisse';
     $('prev').disabled = state.page <= 1;
@@ -361,7 +392,15 @@
     }
     $('filter-result-link').textContent=$('result-count').textContent+' '+(isCalendar?'Abfahrten':'Reisen')+' ansehen ↓';
   }
-  function render() {renderShips();renderRoutes();renderScope();renderMonths();renderRows();}
+  // Neu gezeichnete Auswahlknöpfe behalten den Tastaturfokus.
+  const FOCUS_KEYS={ship:'data-ship',month:'data-month',clear:'data-clear',incomingEnd:'data-incoming-end'};
+  function render() {
+    const active=document.activeElement,key=Object.keys(FOCUS_KEYS).find(k=>active?.dataset?.[k]!==undefined),value=key&&active.dataset[key];
+    renderShips();renderRoutes();renderScope();renderMonths();renderRows();
+    if(!key||active.isConnected)return;
+    const same=[...document.querySelectorAll('['+FOCUS_KEYS[key]+']')].find(x=>x.dataset[key]===value);
+    (same||document.querySelector('[data-clear]')||$('reset')).focus({preventScroll:true});
+  }
   function reset() {
     const scope=state.scope,roundtripType=state.roundtripType;Object.assign(state,defaults,{scope,roundtripType,flights:['incoming','atlantic'].includes(scope)});syncControls();render();
   }
@@ -370,6 +409,10 @@
     Object.assign(state,defaults,{scope,cabin,display,operator,flights:['incoming','atlantic'].includes(scope)});
     syncControls();render();
     try {history.replaceState(null,'',({all:'#alle',hamburg:'#hamburg',kiel:'#kiel',incoming:'#rueckreisen',atlantic:'#transatlantik',roundtrip:'#rundreisen'})[scope]);} catch {}
+  }
+  function tripNotice(t){
+    if(hasStarted(t,TODAY))return `<p class="price-age-notice">Diese Reise hat am ${date(t.start)} begonnen. Die Preise sind nur noch Vergleichswerte.</p>`;
+    return age?.old?`<p class="price-age-notice">Preise und Verfügbarkeit: Stand ${priceDay}, ${ageText}. Heute können andere Beträge gelten.</p>`:'';
   }
   function showCombinationDetail(t){
     const rows=combinationPriceRows(t,state);
@@ -392,7 +435,7 @@
     const priceTable=`<div class="combination-table-wrap"><table class="combination-prices"><caption>Kreuzfahrten-Summen · ${escape($('tariff').selectedOptions[0].textContent)} · ohne Flug</caption><thead><tr><th>Kabinenart</th><th>Kreuzfahrt 1 / Person</th><th>Kreuzfahrt 2 / Person</th><th>Summe / Person</th><th>Summe / 2 Erw.</th></tr></thead><tbody>${rows.map(row=>`<tr><td>${escape(row.label)}</td>${row.parts.map(partCell).join('')}<td class="sum-cell"><strong>${row.offer?integerMoney(row.offer.price):'—'}</strong><small>${row.offer?'Σ Einzelpreise':'Teilpreis fehlt'}</small></td><td class="sum-cell"><strong>${row.offer?integerMoney(row.offer.price*2):'—'}</strong><small>${row.offer?'für 2 Erwachsene':'keine vollständige Summe'}</small></td></tr>`).join('')}</tbody></table></div>`;
     const histories=`<section class="combination-histories" aria-labelledby="history-title"><h3 id="history-title" tabindex="-1">Preisverläufe der Teilreisen</h3><p>Jede Kreuzfahrt hat ihren eigenen Verlauf. Kabinen, Tarife und Preisquellen bleiben getrennt.</p><div>${t.legs.map((leg,index)=>`<button type="button" class="history-leg-button" data-history-trip="${escape(leg.id)}">Teilreise ${index+1}: ${escape(leg.ship)} · ${date(leg.start)} →</button>`).join('')}</div></section>`;
     const individual=t.legs.map((leg,index)=>`<details class="leg-quotes"><summary>Alle erfassten Kabinen und Tarife für Kreuzfahrt ${index+1} · ${escape(leg.ship)}</summary><p class="source-note">${escape(leg.route)} · ${date(leg.start)} – ${date(leg.end)}</p><div class="offer-table-wrap"><table class="offer-table"><thead><tr><th>Kabinenart</th><th>Tarif / Paket</th><th class="number">Pro Person</th><th class="number">2 Erwachsene</th><th>Quelle</th></tr></thead><tbody>${leg.offers.map(o=>`<tr><td>${escape(o.cabin)}</td><td>${escape(tariffName(o.tariff))}<br><span class="muted">${o.flight?'inkl. Flug · nicht in der Summe':'ohne Flug'}</span></td><td class="number">${integerMoney(o.price)}</td><td class="number">${integerMoney(o.price*2)}</td><td><a href="${escape(leg.sources[o.source].url)}" target="_blank" rel="noopener noreferrer">Angebot ↗</a></td></tr>`).join('')}</tbody></table></div><div class="source-note">${leg.sources.map(s=>`<div><a href="${escape(s.url)}" target="_blank" rel="noopener noreferrer">${escape(s.label)}</a> · abgerufen ${escape(stamp(s.checkedAt))} Uhr</div>`).join('')}</div></details>`).join('');
-    $('dialog-content').innerHTML=`<div class="combination-duration"><strong>${t.nights} Nächte gesamt</strong><span>${t.cruiseNights} Nächte an Bord</span><span>${t.stayNights?t.stayNights+' Nächte Zwischenaufenthalt':'Direkter Anschluss · '+(t.shipNames.length===1?'gleiches Schiff':'Schiffwechsel')}</span></div><p class="detail-note">${escape(costNotice)}</p>${histories}${priceTable}<p class="source-note">Je Kabinengruppe wird der günstigste passende Preis ohne Flug auf jeder Teilreise verwendet. Die konkrete Kabinenart und der Tarif stehen bei den Teilpreisen. Unterschiedliche Tarife können unterschiedliche Leistungen haben. Fehlt ein Teilpreis, bleibt die Summe offen. Der Preis pro Bordnacht bezieht sich auf ${t.cruiseNights} Nächte an Bord.</p><h3 class="combo-plan-heading">Reiseablauf</h3><ol class="leg-plan">${plan}</ol>${t.note?`<p class="source-note">${escape(t.note)}</p>`:''}${individual}`;
+    $('dialog-content').innerHTML=tripNotice(t)+`<div class="combination-duration"><strong>${t.nights} Nächte gesamt</strong><span>${t.cruiseNights} Nächte an Bord</span><span>${t.stayNights?t.stayNights+' Nächte Zwischenaufenthalt':'Direkter Anschluss · '+(t.shipNames.length===1?'gleiches Schiff':'Schiffwechsel')}</span></div><p class="detail-note">${escape(costNotice)}</p>${histories}${priceTable}<p class="source-note">Je Kabinengruppe wird der günstigste passende Preis ohne Flug auf jeder Teilreise verwendet. Die konkrete Kabinenart und der Tarif stehen bei den Teilpreisen. Unterschiedliche Tarife können unterschiedliche Leistungen haben. Fehlt ein Teilpreis, bleibt die Summe offen. Der Preis pro Bordnacht bezieht sich auf ${t.cruiseNights} Nächte an Bord.</p><h3 class="combo-plan-heading">Reiseablauf</h3><ol class="leg-plan">${plan}</ol>${t.note?`<p class="source-note">${escape(t.note)}</p>`:''}${individual}`;
     if(!$('trip-dialog').open)$('trip-dialog').showModal();
   }
   let historyTrip=null;
@@ -440,18 +483,19 @@
     section.scrollIntoView({block:'start'});$('history-title')?.focus({preventScroll:true});
   }
   function showDetail(id,focusHistory=false) {
-    const t = [...trips,...(DATA.supportingTrips||[])].find(t=>t.id === id);if(!t)return;
+    const t = [...catalogue,...(DATA.supportingTrips||[])].find(t=>t.id === id);if(!t)return;
     if(t.isCombination){showCombinationDetail(t);if(focusHistory)focusPriceHistory();return;}
     $('dialog-ship').textContent = operatorOf(t)+' · '+t.ship + (t.charter?' · Charterreise':t.atlantic?' · '+({oneway:'Atlantiküberquerung',roundtrip:'Karibik-Rundreise',world:'Weltreise'})[t.atlantic]:t.scope==='incoming'?' · Transitreise':'');
     $('dialog-title').textContent = t.route;
     const origin=isIncomingTrip(t)?incomingOrigin(t):null;
     $('dialog-dates').textContent = `${date(t.start)} – ${date(t.end)} · ${t.nights} Nächte / ${t.nights+1} Kalendertage · ${origin?origin.label+(origin.country?', '+origin.country:''):t.startPort} → ${t.endPort}`;
     const isMein=operatorOf(t)==='Mein Schiff';
-    const note = (t.bookingUrl?`<p class="booking-link"><a class="primary-button" href="${escape(t.bookingUrl)}" target="_blank" rel="noopener noreferrer">Reise beim Anbieter öffnen ↗</a></p>`:'')+(!isMein&&t.note?`<p class="detail-note">${escape(t.note)}</p>`:isMein?'<p class="source-note">Mein Schiff · All Inclusive. Konkreter Tarif beim Anbieter prüfen. „Suitenkategorie“ kann Junior-Suiten enthalten.</p>':'');
-    const sources = t.sources.map((s,i)=>`<div>[${i+1}] <a href="${escape(s.url)}" target="_blank" rel="noopener noreferrer">${escape(s.label)}</a> · abgerufen ${escape(stamp(s.checkedAt))} Uhr${s.updateStatus==='ok'&&s.availability==='unavailable'?' · derzeit nicht buchbar':''}${s.updateStatus&&s.updateStatus!=='ok'?' · '+escape(s.updateError||'Erneut prüfen'):''}</div>`).join('');
+    const provider=providerUrl(t);
+    const note = tripNotice(t)+(provider&&!hasStarted(t,TODAY)?`<p class="booking-link"><a class="primary-button" href="${escape(provider)}" target="_blank" rel="noopener noreferrer">Aktuellen Preis beim Anbieter ansehen ↗</a></p>`:'')+(!isMein&&t.note?`<p class="detail-note">${escape(t.note)}</p>`:isMein?'<p class="source-note">Mein Schiff · All Inclusive. Konkreter Tarif beim Anbieter prüfen. „Suitenkategorie“ kann Junior-Suiten enthalten.</p>':'');
+    const sources = t.sources.map((s,i)=>`<div>[${i+1}] <a href="${escape(s.url)}" target="_blank" rel="noopener noreferrer">${escape(s.label)}</a> · abgerufen ${escape(stamp(s.checkedAt))} Uhr${s.updateStatus==='ok'&&s.availability==='unavailable'?' · dabei nicht buchbar':''}${s.updateStatus&&s.updateStatus!=='ok'?' · '+escape(s.updateError||'Erneut prüfen'):''}</div>`).join('');
     const offers=[...t.offers].sort((a,b)=>Number(a.flight)-Number(b.flight)||groupOf(a.cabin).localeCompare(groupOf(b.cabin))||a.cabin.localeCompare(b.cabin,'de')||a.price-b.price);
     const portReview=(t.euresaPortReview||[]).filter(r=>t.euresaCode).map(r=>`<div>${escape(r.catalogPort)}: beim Preisanbieter „${escape(r.sourcePort)}“, geprüft als ${escape(r.port)} · <a href="${escape(r.proofUrl)}" target="_blank" rel="noopener noreferrer">Reedereinachweis ↗</a></div>`).join('');
-    $('dialog-content').innerHTML = note + (priceAvailability(t)?`<p class="detail-note">${escape(priceAvailability(t))}. ${t.sources.some(s=>s.updateStatus==='ok')?'Der Status wird montags automatisch erneut geprüft.':'Eine manuelle Prüfung beim Veranstalter ist erforderlich.'}</p>`:'') + (portReview?`<details class="leg-quotes"><summary>Geprüfte Hafenbezeichnungen</summary><div class="source-note">${portReview}</div></details>`:'') + historyMarkup(t) + '<p class="source-note">Veröffentlichte Ab-Preise für 2 Erwachsene. Einzelne Kategoriecodes, Tarife und Flugpakete bleiben getrennt. Die Tabellenwerte sind keine verbindliche Buchungszusage.</p>' + (offers.length ? `<div class="offer-table-wrap"><table class="offer-table"><thead><tr><th>Kabinenart</th><th>Tarif / Paket</th><th class="number">Pro Person</th><th class="number">Kabine / 2 Erw.</th><th>Status / Quelle</th></tr></thead><tbody>${offers.map(o=>`<tr${o.soldOut?' class="sold-out"':''}><td>${escape(o.cabin)}</td><td>${escape(tariffName(o.tariff))}<br><span class="muted">${o.flight?'inkl. Flug':'ohne Flug'}</span></td><td class="number">${integerMoney(o.price)}</td><td class="number">${integerMoney(o.price*2)}</td><td>${o.stale?'Alter Preis · erneut prüfen':o.soldOut?'ausgebucht · veröffentlichter Preis':o.onRequest?'auf Anfrage · veröffentlichter Preis':'Ab-Preis'}<br><a href="${escape(t.sources[o.source].url)}" target="_blank" rel="noopener noreferrer">Angebot [${o.source+1}] ↗</a></td></tr>`).join('')}</tbody></table></div>` : '<p class="detail-note">Für diese Reise wurde bei der Preisabfrage kein Kabinenpreis geliefert. Bitte den Anbieterlink für eine erneute Prüfung öffnen.</p>') + (isMein&&t.note?`<details class="leg-quotes"><summary>Preisgrundlage und Kabineneinordnung</summary><p class="source-note">${escape(t.note)}</p></details>`:'') + `<div class="source-note">${sources}</div>`;
+    $('dialog-content').innerHTML = note + (priceAvailability(t)?`<p class="detail-note">${escape(priceAvailability(t))}. ${t.sources.some(s=>s.updateStatus==='ok')?'Das kann sich seitdem geändert haben. Bitte beim Anbieter nachsehen.':'Eine manuelle Prüfung beim Veranstalter ist erforderlich.'}</p>`:'') + (portReview?`<details class="leg-quotes"><summary>Geprüfte Hafenbezeichnungen</summary><div class="source-note">${portReview}</div></details>`:'') + historyMarkup(t) + '<p class="source-note">Veröffentlichte Ab-Preise für 2 Erwachsene. Einzelne Kategoriecodes, Tarife und Flugpakete bleiben getrennt. Die Tabellenwerte sind keine verbindliche Buchungszusage.</p>' + (offers.length ? `<div class="offer-table-wrap"><table class="offer-table"><thead><tr><th>Kabinenart</th><th>Tarif / Paket</th><th class="number">Pro Person</th><th class="number">Kabine / 2 Erw.</th><th>Status / Quelle</th></tr></thead><tbody>${offers.map(o=>`<tr${o.soldOut?' class="sold-out"':''}><td>${escape(o.cabin)}</td><td>${escape(tariffName(o.tariff))}<br><span class="muted">${o.flight?'inkl. Flug':'ohne Flug'}</span></td><td class="number">${integerMoney(o.price)}</td><td class="number">${integerMoney(o.price*2)}</td><td>${o.stale?'Alter Preis · erneut prüfen':o.soldOut?'ausgebucht · veröffentlichter Preis':o.onRequest?'auf Anfrage · veröffentlichter Preis':'Ab-Preis vom '+date(dayInGermany(t.sources[o.source].checkedAt))}<br><a href="${escape(t.sources[o.source].url)}" target="_blank" rel="noopener noreferrer">Angebot [${o.source+1}] ↗</a></td></tr>`).join('')}</tbody></table></div>` : '<p class="detail-note">Für diese Reise wurde bei der Preisabfrage kein Kabinenpreis geliefert. Bitte den Anbieterlink für eine erneute Prüfung öffnen.</p>') + (isMein&&t.note?`<details class="leg-quotes"><summary>Preisgrundlage und Kabineneinordnung</summary><p class="source-note">${escape(t.note)}</p></details>`:'') + `<div class="source-note">${sources}</div>`;
     if(!$('trip-dialog').open)$('trip-dialog').showModal();
     initHistory(t);if(focusHistory)focusPriceHistory();
   }
@@ -492,6 +536,7 @@
   $('duration-sort').addEventListener('click',()=>{state.sort=state.sort==='duration'?'duration-desc':'duration';state.page=1;syncControls();render();});
   for(const id of ['search','startPort','endPort','dateFrom','dateTo','route','cabin','tariff','duration','budget','display','sort']) $(id).addEventListener(id==='search'||id==='budget'?'input':'change',()=>{state[id]=$(id).value;state.page=1;render();});
   for(const [id,key] of [['flights','flights'],['priced-only','pricedOnly']])$(id).addEventListener('change',()=>{state[key]=$(id).checked;state.page=1;render();});
+  $('show-started').addEventListener('change',()=>{trips=$('show-started').checked?catalogue:upcomingTrips(catalogue,TODAY);state.page=1;render();});
   $('reset').addEventListener('click',reset);$('empty-reset').addEventListener('click',reset);
   function changePage(delta){state.page+=delta;renderRows();$('results-title').scrollIntoView({block:'start'});$('results-title').focus({preventScroll:true});}
   $('prev').addEventListener('click',()=>changePage(-1));$('next').addEventListener('click',()=>changePage(1));

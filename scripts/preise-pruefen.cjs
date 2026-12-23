@@ -52,7 +52,7 @@ assert.deepEqual(p.parseEuresa(noMsPrice,msTrip),[]);
 assert.throws(()=>p.parseEuresa(noMsPrice.replace('---Nicht verfügbar---','Inhalt unbekannt'),msTrip),/Kategoriepreise/,'Unbekannte Preise dürfen nicht als ausgebucht gelten');
 const checkedUnavailable={offers:[{...offer}],sources:[{url:'https://example.org/reise',checkedAt:'2026-10-23T12:00:00Z'}]};
 p.seed(checkedUnavailable);p.replaceSource(checkedUnavailable,0,[],'2026-10-24T12:00:00Z');
-assert.equal(checkedUnavailable.sources[0].availability,'unavailable');assert.equal(checkedUnavailable.priceHistory[0].points.at(-1)[1],null);assert.match(core.priceAvailability(checkedUnavailable),/derzeit nicht buchbar/);
+assert.equal(checkedUnavailable.sources[0].availability,'unavailable');assert.equal(checkedUnavailable.priceHistory[0].points.at(-1)[1],null);assert.match(core.priceAvailability(checkedUnavailable),/Beim letzten Abruf nicht buchbar/);
 p.failSource(checkedUnavailable,0,'HTTP 503','2026-10-25T12:00:00Z');assert.equal(core.priceAvailability(checkedUnavailable),'Kein aktueller Preis','Ein Abruffehler ist keine bestätigte Nichtverfügbarkeit');
 const {reviewedPort}=require('./euresa-hafenabgleich.cjs');
 const reviewed={operator:'Mein Schiff',euresaCode:'MSE2731SEE',ship:'Mein Schiff 1',start:'2027-08-30',end:'2027-09-14'};

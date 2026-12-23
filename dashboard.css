@@ -212,7 +212,7 @@ dialog::backdrop{background:#102d4277;backdrop-filter:blur(3px)}.dialog-top{disp
 .mini-calendar button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:40px;width:100%;padding:3px 1px;background:transparent;border:1px solid transparent;border-radius:5px;color:var(--ink);font-size:.75rem}
 .mini-calendar button:hover{background:#deedec;border-color:#7eaeb1}.mini-calendar button[aria-pressed=true]{border-color:var(--blue);background:#d5ece8}
 .day-markers{display:flex;align-items:center;gap:3px;min-height:10px}.day-markers .calendar-dot{width:5px;height:5px}.day-markers b{font-size:.55rem;font-weight:600;color:var(--muted)}
-.calendar-no-departure{display:block;font-size:.74rem;color:#788c96;line-height:40px}.calendar-padding{background:transparent}
+.calendar-no-departure{display:block;font-size:.74rem;color:#5b7076;line-height:40px}.calendar-padding{background:transparent}
 .calendar-agenda{margin-top:30px;padding-top:22px;border-top:1px solid var(--line)}
 .calendar-agenda-heading{display:flex;justify-content:space-between;gap:18px;align-items:center;margin-bottom:20px}
 .calendar-agenda-heading h3{font-size:1.35rem}.calendar-agenda-heading p:last-child{font-size:.76rem;color:var(--muted);margin-top:6px}
@@ -342,7 +342,7 @@ dialog::backdrop{background:#102d4277;backdrop-filter:blur(3px)}.dialog-top{disp
 .month-overview-heading{display:flex;justify-content:space-between;align-items:baseline;gap:14px;margin-bottom:15px}.month-overview-heading h4{font-size:.95rem;font-weight:650}.month-overview-heading p{font-size:.72rem;line-height:1.6;color:var(--muted)}
 .calendar-month-nav{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px;margin:0}
 .calendar-month-nav .calendar-month-card{position:relative;display:flex;flex-direction:column;align-items:stretch;gap:12px;text-align:left;min-width:0;min-height:122px;border-radius:10px;padding:13px 12px 17px;border:1px solid #d6e4e2;background:white;color:var(--ink);overflow:hidden;box-shadow:0 2px 5px #16334505}
-.month-card-name{display:flex;align-items:center;justify-content:space-between;gap:4px;font-size:.8rem;font-weight:650}.month-card-name small{font-size:.64rem;font-weight:400;color:#657b81}
+.month-card-name{display:flex;align-items:center;justify-content:space-between;gap:4px;font-size:.8rem;font-weight:650}.month-card-name small{font-size:.64rem;font-weight:400;color:#5b7076}
 .month-card-count{display:flex;align-items:baseline;gap:6px}.month-card-count strong{font-size:1.45rem;line-height:1}.month-card-count>span{font-size:.66rem;color:var(--muted)}
 .month-card-price{display:block;min-height:18px;font-size:.72rem;color:#36616a;line-height:1.5}.month-card-meter{position:absolute;left:0;bottom:0;width:var(--month-fill);height:4px;background:#94c6bf}
 .calendar-month-nav .calendar-month-card:hover{border-color:#318790;background:#f4faf9}.calendar-month-nav .calendar-month-card[aria-pressed=true]{background:#173f4a;border-color:#173f4a;color:white;box-shadow:0 3px 9px #16334518}
@@ -378,3 +378,5 @@ dialog::backdrop{background:#102d4277;backdrop-filter:blur(3px)}.dialog-top{disp
 @media(max-width:700px){.price-history select{font-size:16px}}
 
 .incoming-results-link{display:inline-flex;align-items:center;min-height:44px;margin-top:5px;font-size:.8rem;font-weight:650}
+.prices-old .status-dot{background:#ad7a2e}
+#trip-dialog .price-age-notice{margin:0 0 16px}

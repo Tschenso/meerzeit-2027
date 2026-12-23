@@ -177,6 +177,23 @@ assert.equal(core.filterTrips(all,{...core.defaults,search:'MeinSchiff 1'}).leng
 const msCsv=core.csvRowsForTrip(flow,core.defaults);assert.ok(msCsv.every(row=>row.length===23&&row[22]==='Mein Schiff'));
 assert.ok(core.filterTrips(all,{...core.defaults,operator:'Mein Schiff',budget:'1200',cabin:'@balcony',pricedOnly:true}).every(t=>core.bestOffer(t,{...core.defaults,cabin:'@balcony'}).price<=1200));
 
+// Begonnene Reisen und das Alter der Preise.
+assert.equal(core.dayInGermany('2027-01-01T23:30:00Z'),'2027-01-02','Der Stichtag folgt dem Kalendertag in Deutschland.');
+assert.equal(core.dayInGermany('2027-07-01T21:30:00Z'),'2027-07-01');
+assert.equal(core.upcomingTrips(all,'2026-12-31').length,all.length,'Vor dem Reisejahr bleibt der gesamte Bestand sichtbar.');
+assert.equal(core.upcomingTrips(all,'').length,all.length);
+const july=core.upcomingTrips(all,'2027-07-15');
+assert.ok(july.length&&july.length<all.length&&july.every(t=>t.start>='2027-07-15'),'Begonnene Reisen dürfen nicht als Vorschlag erscheinen.');
+assert.ok(core.upcomingTrips([{start:'2027-07-15'}],'2027-07-15').length,'Am Starttag gilt die Reise noch nicht als begonnen.');
+assert.equal(core.upcomingTrips(all,'2028-01-01').length,0);
+const ageFixture=[{offers:[{source:0},{source:1,stale:true}],sources:[{checkedAt:'2026-11-02T17:33:06Z'},{checkedAt:'2026-10-23T12:00:00Z'}]},{offers:[{source:0}],sources:[{checkedAt:'2026-12-20T12:00:00Z'}]}];
+assert.deepEqual(core.priceAge(ageFixture,'2026-12-23T08:00:00Z'),{checkedAt:'2026-11-02T17:33:06.000Z',day:'2026-11-02',days:51,old:true},'Der älteste angezeigte Preis bestimmt das Alter, nicht der letzte Abrufversuch.');
+assert.equal(core.priceAge(ageFixture,'2026-11-11T08:00:00Z').old,false);assert.equal(core.priceAge(ageFixture,'2026-11-12T08:00:00Z').old,true);
+assert.equal(core.priceAge([{offers:[],sources:[]}],'2026-12-23T08:00:00Z'),null);
+assert.ok([...fullData.trips,...mein.trips].filter(t=>core.providerUrl(t)).length>=815,'Zum aktuellen Anbieterpreis muss bei fast jeder Reise ein Link führen.');
+const pageText=fs.readFileSync(path.join(__dirname,'index.html'),'utf8')+fs.readFileSync(path.join(__dirname,'dashboard.js'),'utf8');
+assert.ok(!/montags automatisch|wöchentliche Preisabfrage/i.test(pageText),'Die Seite darf keinen laufenden Wochenabruf zusagen.');
+
 const calendar=require('./kalender.js');
 const calendarHelpers={operatorOf:core.operatorOf,harborKey:core.harborKey};
 const allCatalog=[...fullData.trips,...mein.trips],kielTrips=core.filterTrips(allCatalog,{...core.defaults,scope:'kiel'});
@@ -231,6 +248,10 @@ calendarUI.render(departureTrips,core.defaults);
 assert.equal((renderRoot.innerHTML.match(/class="calendar-event /g)||[]).length,531,'Alle Abfahrtstermine müssen direkt beschriftet sein.');
 assert.ok(renderRoot.innerHTML.includes('<strong>AIDAnova</strong><span>ab Hamburg</span>'));
 assert.ok(renderRoot.innerHTML.includes('<strong>Mein Schiff Relax</strong><span>ab Santa Cruz</span>'));
+const lateRoot={innerHTML:'',addEventListener(){}};
+calendar.create({root:lateRoot,year:2027,...calendarHelpers,harborLabel:label=>label,bestOffer:core.bestOffer,displayPrice:core.displayPrice,priceNights:core.priceNights,money:value=>String(value)+' EUR',date:value=>value,escape:escapeHtml,tariffName:value=>value,cabinLabel:value=>value,today:'2027-07-15',priceStand:'Preisstand 02.11.2026',openTrip(){},onMonthChange(){},onReset(){}}).render(core.upcomingTrips(departureTrips,'2027-07-15'),core.defaults);
+assert.equal((lateRoot.innerHTML.match(/Bereits vorbei/g)||[]).length,6,'Vergangene Monate heißen nicht „Keine Abfahrten“.');
+assert.ok(/value="7" selected/.test(lateRoot.innerHTML)&&lateRoot.innerHTML.includes('Preisstand 02.11.2026'),'Der Kalender öffnet den ersten Monat mit kommenden Reisen und nennt den Preisstand.');
 calendarUI.render(allCatalog,core.defaults);
 assert.equal((renderRoot.innerHTML.match(/class="calendar-event /g)||[]).length,608);
 assert.equal((renderRoot.innerHTML.match(/class="calendar-month-card/g)||[]).length,12,'Die Monatsübersicht muss alle zwölf Monate enthalten.');
